@@ -1741,6 +1741,652 @@ def lesson4_quiz_only(styles):
     return s
 
 
+
+# ---------------------------------------------------------------------------
+# LESSON 5 -- Order Inversion & Secondary Sorting
+# ---------------------------------------------------------------------------
+def lesson5(styles):
+    s = []
+    s.append(Paragraph("Table of Contents", styles["h1"]))
+    for item in [
+        "1. Absolute vs relative frequencies",
+        "2. Relative frequencies -- Stripes (easy)",
+        "3. Relative frequencies -- Pairs + order inversion",
+        "4. Partition, sort, and the special token *",
+        "5. Worked relative-frequency example",
+        "6. Secondary sorting (value to key conversion)",
+        "7. Weather sensor example + 3-field comparator",
+        "8. Sync techniques summary",
+        "9. Self-check + cram sheet",
+    ]:
+        s.append(Paragraph(item, styles["toc"]))
+    s.append(PageBreak())
+
+    s.append(Paragraph("1. Absolute vs relative frequencies", styles["h1"]))
+    s.append(Paragraph(
+        "Lesson 4 Pairs/Stripes compute <b>absolute</b> co-occurrence counts m_uv. "
+        "<b>Relative frequency</b> of v given u is f(u,v) = m_uv / sum over v' of m_u,v'. "
+        "Relative frequencies often give deeper insight than raw counts.",
+        styles["body"]))
+
+    s.append(Paragraph("2. Relative frequencies -- Stripes (easy)", styles["h1"]))
+    s.append(Paragraph(
+        "With stripes you already have the whole row at the reducer. Sum the stripe, "
+        "then divide each cell by that total.",
+        styles["body"]))
+    s.append(code_block(
+        """class Mapper
+    method Map(docid a, doc d)
+        for all term u in record r do
+            H = new AssociativeArray
+            for all term v in Window(u) do
+                H{v} = H{v} + 1
+            Emit(u, H)
+
+class Reducer
+    method Reduce(u, [H1, H2, H3, ...])
+        Hf = new AssociativeArray
+        for all stripe H in [H1, H2, ...] do
+            Hf = Hf + H              // element-wise add
+        s = Sum(Hf)                  // row total
+        Emit(u, Hf / s)              // each cell / s  -> relative freqs""",
+        styles))
+
+    s.append(Paragraph("3. Relative frequencies -- Pairs + order inversion", styles["h1"]))
+    s.append(Paragraph(
+        "Problem: with pairs you see one cell (u,v) at a time -- you do <b>not</b> yet have "
+        "the row sum when you process that cell. Solution: compute the row aggregate "
+        "<b>before</b> any individual cells for that u. Pattern name: <b>order inversion</b>.",
+        styles["body"]))
+    s.append(Paragraph(
+        "Mapper trick: every time you Emit((u,v), 1), also Emit((u, *), 1) where * is a "
+        "special token that is not real data and sorts <b>before</b> every real v.",
+        styles["body"]))
+    s.append(code_block(
+        """class Mapper
+    method Map(docid a, doc d)
+        for all term u in record r do
+            for all term v in Window(u) do
+                Emit((u, v), 1)
+                Emit((u, *), 1)     // contributes to row total for u
+
+class Reducer
+    method initialize()
+        sum = 0
+    method Reduce(Pair(u, v), Integer [c1, c2, ...])
+        s = 0
+        for all c in [c1, c2, ...] do
+            s = s + c
+        if (v == "*")
+            sum = s                 // row total arrives FIRST
+        else
+            Emit((u, v), s / sum)   // relative frequency""",
+        styles))
+    s.append(callout(
+        "Order inversion = arrange keys so the aggregate (* key) is processed before the "
+        "parts. Avoids a second MapReduce job just to get the totals.",
+        styles, "exam"))
+
+    s.append(Paragraph("4. Partition, sort, and the special token *", styles["h1"]))
+    s.extend(bullets([
+        "<b>Ordering:</b> primary sort by u; secondary by v. Require (u,*) &lt; (u,v) for all v "
+        "(i.e. * &lt; every real event).",
+        "<b>* token examples:</b> if events are positive ints use 0; if strings use \"*\".",
+        "<b>Partition rule:</b> partition on u only so all (u,*) and (u,v) for the same u "
+        "land on the same reducer.",
+    ], styles))
+    s.append(code_block(
+        """int getPartition(key k, int numReducers)
+    return Math.abs(k.left.hashCode()) % numReducers
+
+int compareTo(O1, O2)
+    k = compareTo(O1.left, O2.left)
+    if (k != 0) return k
+    return compareTo(O1.right, O2.right)   // with * defined to sort first""",
+        styles))
+
+    s.append(Paragraph("5. Worked example", styles["h1"]))
+    s.append(code_block(
+        """At reducer for u=apple (after shuffle/sort):
+  (apple, *)       [10,15,5,10]   -> sum = 40
+  (apple, grape)   [2,6,2]        -> f = 10/40
+  (apple, peach)   [3,1]          -> f = 4/40
+  (apple, sberry)  [1,2,2,1]      -> f = 6/40
+  (beets, *)       [30,10,60]     -> sum = 100
+
+Quiz trap: if (apple,*) does not arrive first (bad sort) or is split across
+reducers (bad partition), relative frequencies are wrong.""",
+        styles))
+
+    s.append(Paragraph("6. Secondary sorting (value to key conversion)", styles["h1"]))
+    s.append(Paragraph(
+        "Hadoop sorts intermediate pairs by <b>key</b> only -- values are not sorted. "
+        "In Hadoop you fake value-sorting: <b>put anything you want sorted into the key</b>, "
+        "then regroup after shuffle.",
+        styles["body"]))
+    s.append(callout(
+        "Rule: anything that must be sorted or grouped must be part of the key. "
+        "Sort via comparator; group via getPartition.",
+        styles))
+
+    s.append(Paragraph("7. Weather sensor example", styles["h1"]))
+    s.append(Paragraph(
+        "Want data grouped by sensor s, sorted by time t within each sensor. "
+        "Emit key (s, t) and partition on s only; sort by s then t.",
+        styles["body"]))
+    s.append(code_block(
+        """class Mapper
+    method map(docid a, doc d)
+        t = getTime(); s = getSensorID(); d = getData()
+        Emit((s, t), d)
+
+class Reducer
+    method reduce((s, t), [d])
+        Emit((s, t), d)
+
+// partition on sensor only; compareTo: s first, then t""",
+        styles))
+    s.append(Paragraph("3-field comparator quiz (answer)", styles["h2"]))
+    s.append(Paragraph(
+        "Sort by x descending, then y ascending, then z descending:",
+        styles["body"]))
+    s.append(code_block(
+        """int compareTo(o1, o2)
+    k = compareTo(o1.x, o2.x)
+    if (k != 0) return -k          // descending x
+    k = compareTo(o1.y, o2.y)
+    if (k != 0) return k           // ascending y
+    return -compareTo(o1.z, o2.z)  // descending z""",
+        styles))
+
+    s.append(Paragraph("8. Synchronization techniques (summary)", styles["h1"]))
+    s.extend(bullets([
+        "Construct complex keys/values that bring needed data together (pairs, stripes, "
+        "order inversion, secondary sort).",
+        "Use mapper/reducer initialize() and close() for stateful patterns "
+        "(in-mapper combining, streaming postings assembly).",
+    ], styles))
+
+    s.append(Paragraph("9. Self-check quiz", styles["h1"]))
+    qs = [
+        ("Q1. Why is relative frequency hard with plain pairs?",
+         "You see one cell at a time and lack the row total until all cells are seen."),
+        ("Q2. What does order inversion achieve?",
+         "Processes an aggregate (* key) before the individual parts in one job."),
+        ("Q3. Why partition on u only?",
+         "So (u,*) and all (u,v) share one reducer."),
+        ("Q4. How do you sort values in Hadoop?",
+         "Value-to-key conversion: move the sort field into the composite key."),
+        ("Q5. Stripe relative frequency formula?",
+         "Merge stripes, sum all entries, divide each entry by that sum."),
+    ]
+    for q, a in qs:
+        s.append(Paragraph(q, styles["h3"]))
+        s.append(Paragraph(f"<b>Answer:</b> {a}", styles["body"]))
+
+    s.append(Paragraph("Cram sheet -- Lesson 5", styles["h1"]))
+    s.extend(bullets([
+        "Relative f(u,v) = count(u,v) / row_total(u).",
+        "Stripes: sum stripe then divide -- easy.",
+        "Pairs: Emit((u,v),1) and ((u,*),1); * sorts first; partition on u; "
+        "reducer stores sum then emits s/sum.",
+        "Order inversion = aggregate before parts in one MR job.",
+        "Hadoop: no value sort -- put sort fields in the key (secondary sort).",
+        "Comparator: negate for descending; partition groups, comparator orders.",
+    ], styles))
+    return s
+
+
+# ---------------------------------------------------------------------------
+# LESSON 6 -- Inverted Indexing, Compression, PageRank
+# ---------------------------------------------------------------------------
+def lesson6(styles):
+    s = []
+    s.append(Paragraph("Table of Contents", styles["h1"]))
+    for item in [
+        "1. What is an inverted index?",
+        "2. MapReduce algorithm (with in-mapper TF)",
+        "3. Index compression and d-gaps",
+        "4. Byte-aligned (varInt), Simple-9, Elias-gamma",
+        "5. PageRank (intuition + iteration)",
+        "6. Self-check + cram sheet",
+    ]:
+        s.append(Paragraph(item, styles["toc"]))
+    s.append(PageBreak())
+
+    s.append(Paragraph("1. What is an inverted index?", styles["h1"]))
+    s.append(Paragraph(
+        "Nearly all full-text search engines use an <b>inverted index</b>: given a term, "
+        "return the list of documents that contain it.",
+        styles["body"]))
+    s.extend(bullets([
+        "Collection of <b>postings lists</b> -- one list per term.",
+        "A <b>posting</b> = (docId, payload). Course uses <b>term frequency</b>.",
+        "Postings kept sorted (e.g. by docId).",
+        "DocIds may encode domain locality or quality (better PageRank -> smaller id).",
+        "Auxiliary map: integer docId to URL.",
+        "Query: fetch postings; boolean OR = union, AND = intersection.",
+    ], styles))
+
+    s.append(Paragraph("2. MapReduce inverted indexing", styles["h1"]))
+    s.append(Paragraph(
+        "Mapper tallies term frequencies inside one document (in-mapper style), then emits "
+        "composite key (term, docId) with frequency. Reducer streams postings in term order "
+        "and emits one postings list per term.",
+        styles["body"]))
+    s.append(code_block(
+        """class Mapper
+    method Initialize
+        H <- new AssociativeArray
+    method Map(docid n, doc d)
+        for all term t in doc d do
+            H{t} <- H{t} + 1
+    method close
+        for all term t in H do
+            Emit((t, n), H{t})      // key sorts by term then docId
+
+class Reducer
+    method Initialize
+        tprev <- empty; P <- new PostingsList
+    method Reduce((t, n), [f])
+        if (t != tprev && tprev != empty) then
+            Emit(term tprev, postings P); P.Reset()
+        P.Add(new Pair(n, f)); tprev <- t
+    method Close
+        Emit(term tprev, postings P)""",
+        styles))
+    s.append(callout(
+        "Need keys sorted by term then docId, and all postings for one term on the same "
+        "reducer -- partition on term (left of key).",
+        styles, "exam"))
+
+    s.append(Paragraph("3. Index compression and d-gaps", styles["h1"]))
+    s.append(Paragraph(
+        "Postings are long streams of integers. Sorted docIds compress well via <b>d-gaps</b> "
+        "(store differences instead of absolute ids):",
+        styles["body"]))
+    s.append(code_block(
+        """[(3,2), (7,3), (12,1), (49,1), (55,2), ...]
+-> gaps: [(3,2), (4,3), (5,1), (37,1), (6,2), ...]
+  because 7-3=4, 12-7=5, 49-12=37, 55-49=6
+Stream of ints: 3 2 4 3 5 1 37 1 6 2""",
+        styles))
+
+    s.append(Paragraph("4. Three compression families", styles["h1"]))
+    s.append(Paragraph("Byte-aligned -- varInt", styles["h2"]))
+    s.append(Paragraph(
+        "Use as many bytes as needed. High-order bit of each byte = continuation bit: "
+        "set to 1 on the <b>last</b> (lowest) byte, 0 elsewhere.",
+        styles["body"]))
+    s.append(code_block(
+        """127 -> 11111111          (one byte; continuation=1)
+128 -> 00000001 10000000  (two bytes)""",
+        styles))
+    s.append(Paragraph("Word-aligned -- Simple-9", styles["h2"]))
+    s.append(Paragraph(
+        "Pack into 32-bit words: 4-bit selector + 28 data bits. Nine ways to split the 28 "
+        "bits among 1..28 integers -> name Simple-9.",
+        styles["body"]))
+    s.append(Paragraph("Bit-aligned -- Elias-gamma", styles["h2"]))
+    s.append(Paragraph(
+        "For integer x &gt; 0: length n = 1 + floor(log2 x) in unary, remainder "
+        "r = x - 2^floor(log2 x) in binary using n-1 bits.",
+        styles["body"]))
+    s.append(code_block(
+        """x = 10. Binary of 10 is 1010 (4 bits).
+Dr. Nair trick: write (4-1)=3 ones, then 0, then last (4-1) bits of binary:
+  111 0 010  ->  1110010""",
+        styles))
+
+    s.append(Paragraph("5. PageRank (course-level)", styles["h1"]))
+    s.extend(bullets([
+        "n pages -> initialize each PageRank = 1/n.",
+        "Iterate: new PR(page) = sum over incoming links of (PR(source) / outdegree(source)) "
+        "using <b>previous</b> iteration values.",
+        "Do not mix newly computed ranks into the same iteration.",
+        "Repeat until stable; then sort for search ranking.",
+    ], styles))
+    s.append(code_block(
+        """Example 5 pages A-E, init all 0.2
+Step1 A: from D (1/2 of 0.2) + E (all of 0.2) = 0.1+0.2 = 0.3
+Step1 B: from A (1/2 of 0.2) = 0.1
+... (use step-0 values for all of step 1)
+Step2 uses only step-1 values, etc.""",
+        styles))
+
+    s.append(Paragraph("6. Self-check quiz", styles["h1"]))
+    qs = [
+        ("Q1. What is a posting?", "docId + payload (e.g. term frequency)."),
+        ("Q2. Boolean AND/OR on postings?", "Intersection / union of postings lists."),
+        ("Q3. Why d-gaps?", "Sorted docIds -> small differences -> better compression."),
+        ("Q4. Encode 10 with Elias-gamma?", "1110010."),
+        ("Q5. PageRank update uses which step values?", "Always the previous iteration ranks."),
+    ]
+    for q, a in qs:
+        s.append(Paragraph(q, styles["h3"]))
+        s.append(Paragraph(f"<b>Answer:</b> {a}", styles["body"]))
+
+    s.append(Paragraph("Cram sheet -- Lesson 6", styles["h1"]))
+    s.extend(bullets([
+        "Inverted index = postings lists per term; posting=(docId,tf); sorted by docId.",
+        "MR: Emit((t,docId),tf) after local TF; reducer builds list per term.",
+        "d-gaps -> varInt / Simple-9 / Elias-gamma.",
+        "varInt: continuation bit 1 on last byte.",
+        "Simple-9: 4-bit selector + 28 data bits, 9 packings.",
+        "Elias-gamma: unary length + binary remainder; 10 -> 1110010.",
+        "PageRank: init 1/n; iterate with prior-step ranks; sort when stable.",
+    ], styles))
+    return s
+
+
+# ---------------------------------------------------------------------------
+# LESSON 7 -- Bayes Classifier
+# ---------------------------------------------------------------------------
+def lesson7(styles):
+    s = []
+    s.append(Paragraph("Table of Contents", styles["h1"]))
+    for item in [
+        "1. Generative approach overview",
+        "2. Probability, conditional probability, Bayes rule",
+        "3. Expected value and variance",
+        "4. Independence, covariance, correlation",
+        "5. Multi-feature / bivariate Gaussian (idea)",
+        "6. Self-check + cram sheet",
+    ]:
+        s.append(Paragraph(item, styles["toc"]))
+    s.append(PageBreak())
+
+    s.append(Paragraph("1. Generative approach", styles["h1"]))
+    s.append(Paragraph(
+        "A Bayes classifier is grounded in probability. The <b>generative</b> idea: fit a "
+        "probability distribution <b>separately for each class</b>, then classify a new point "
+        "by picking the class with highest score.",
+        styles["body"]))
+    s.append(code_block(
+        """Training:
+  For each class c: fit Pc(x) from points labeled c
+  Prior pc = fraction of training labeled c
+
+Classify new x:
+  Compute score_c = pc * Pc(x) for each class
+  Predict argmax_c score_c
+
+Example: p1=0.1, p2=0.5, p3=0.4 -> compare p1 P1(x), p2 P2(x), p3 P3(x).""",
+        styles))
+
+    s.append(Paragraph("2. Probability toolkit (must-know formulas)", styles["h1"]))
+    s.append(Paragraph("Sample space and events", styles["h2"]))
+    s.append(Paragraph(
+        "Roll two dice: 36 equally likely outcomes, each 1/36. Event A = sum to 10 -> "
+        "{(4,6),(5,5),(6,4)} -> P(A)=3/36=1/12.",
+        styles["body"]))
+    s.append(Paragraph("Conditional probability and Bayes", styles["h2"]))
+    s.append(code_block(
+        """P(A|B) = P(A and B) / P(B)
+P(A and B) = P(A) P(B|A) = P(B) P(A|B)
+
+Bayes rule:
+  P(A|B) = P(A) P(B|A) / P(B)
+
+Law of total probability (A and A'):
+  P(B) = P(A)P(B|A) + P(A')P(B|A')
+  NOTE: P(B) != P(B|A) + P(B|A')   // common trap!
+
+Partition A1..An of S:
+  P(B) = sum P(Ai) P(B|Ai)""",
+        styles))
+    s.append(Paragraph(
+        "<b>Coin example:</b> 9 fair coins + 1 always-tails. Pick coin at random, flip 4 times. "
+        "A = unfair coin, B = all tails. P(B|A)=1, P(B|A')=1/16, P(A)=0.1 -> "
+        "P(B)=0.1*1 + 0.9*0.0625 = 0.15625. Then P(A|B)=0.1/0.15625 ~ 0.64.",
+        styles["body"]))
+    s.append(callout(
+        "Memorize Bayes rule and total-probability. Exams love the trap "
+        "P(B) != P(B|A)+P(B|A').",
+        styles, "exam"))
+
+    s.append(Paragraph("3. Expected value and variance", styles["h1"]))
+    s.append(code_block(
+        """E(X) = sum x P(x)
+Fair die: E(X) = 3.5
+Biased coin X in {0,1}, P(X=1)=p -> E(X)=p
+
+If Y = aX + b:  E(Y) = a E(X) + b
+Var(X) = E((X-mu)^2) = E(X^2) - [E(X)]^2
+If Y = aX + b:  Var(Y) = a^2 Var(X)
+std(X) = sqrt(Var(X))
+
+Example {1..5} uniform: E=3, E(X^2)=11, Var=11-9=2, std=sqrt(2)
+Is E(X^2)=E(X)^2? Generally NO.""",
+        styles))
+
+    s.append(Paragraph("4. Independence, covariance, correlation", styles["h1"]))
+    s.extend(bullets([
+        "X,Y independent iff P(x,y)=P(x)P(y) for all x,y.",
+        "Card suit and rank: independent. Heads-count and last-flip-heads over 3 flips: "
+        "NOT independent.",
+        "cov(X,Y)=E(XY)-E(X)E(Y).",
+        "corr(X,Y)=cov(X,Y)/(std(X) std(Y)) -- dimensionless, in [-1,1].",
+        "Covariance direction + scale-dependent size; correlation comparable strength.",
+    ], styles))
+    s.append(code_block(
+        """Worked joint table (course):
+E(X)=0.55, E(Y)=15.5, E(XY)=8
+cov = 8 - 0.55*15.5 = -0.525
+corr ~ -0.2121   (negative association)""",
+        styles))
+
+    s.append(Paragraph("5. Why multiple features / bivariate Gaussian", styles["h1"]))
+    s.append(Paragraph(
+        "One feature is often not enough to separate classes. Generative models can use "
+        "joint distributions over feature vectors -- e.g. <b>bivariate (2-D) normal / Gaussian</b>. "
+        "Decision boundaries come from comparing class scores pc*Pc(x).",
+        styles["body"]))
+    s.append(Paragraph(
+        "Course flow: (1) estimate per-class parameters from data; "
+        "(2) form joint / posterior scores and classify.",
+        styles["body"]))
+
+    s.append(Paragraph("6. Self-check quiz", styles["h1"]))
+    qs = [
+        ("Q1. Generative classifier picks which class?",
+         "The class maximizing prior * class-conditional density: pc Pc(x)."),
+        ("Q2. State Bayes rule.",
+         "P(A|B)=P(A)P(B|A)/P(B)."),
+        ("Q3. Why is P(B)!=P(B|A)+P(B|A')?",
+         "Must weight by P(A) and P(A'); conditional probs alone need not average to P(B)."),
+        ("Q4. Var formula shortcut?",
+         "E(X^2)-[E(X)]^2."),
+        ("Q5. Independence test?",
+         "Check P(x,y)=P(x)P(y) for all pairs; one counterexample kills independence."),
+        ("Q6. Why correlation if we have covariance?",
+         "Correlation is scale-free in [-1,1], so strength is comparable across units."),
+    ]
+    for q, a in qs:
+        s.append(Paragraph(q, styles["h3"]))
+        s.append(Paragraph(f"<b>Answer:</b> {a}", styles["body"]))
+
+    s.append(Paragraph("Cram sheet -- Lesson 7", styles["h1"]))
+    s.extend(bullets([
+        "Generative: fit Pc(x) per class; predict argmax pc Pc(x).",
+        "P(A|B)=P(A and B)/P(B); Bayes; total prob with priors.",
+        "E(aX+b)=aE(X)+b; Var=E(X^2)-mu^2; Var(aX+b)=a^2 Var(X).",
+        "Indep: P(x,y)=P(x)P(y); cov=E(XY)-mux muy; corr=cov/(sx sy).",
+        "Multi-feature -> joint models (e.g. bivariate Gaussian) + decision boundaries.",
+    ], styles))
+    return s
+
+
+# ---------------------------------------------------------------------------
+# LESSON 8 -- Spark and SparkSQL
+# ---------------------------------------------------------------------------
+def lesson8(styles):
+    s = []
+    s.append(Paragraph("Table of Contents", styles["h1"]))
+    for item in [
+        "1. What is Spark? Cluster anatomy",
+        "2. RDDs -- definition and creation",
+        "3. Transformations vs actions (laziness)",
+        "4. Must-know APIs + WordCount",
+        "5. map vs flatMap vs mapValues; reduceByKey",
+        "6. Persistence / storage levels",
+        "7. Closures; passing functions",
+        "8. SparkSQL -- DataFrame / Dataset",
+        "9. Self-check + cram sheet",
+    ]:
+        s.append(Paragraph(item, styles["toc"]))
+    s.append(PageBreak())
+
+    s.append(Paragraph("1. What is Spark?", styles["h1"]))
+    s.append(Paragraph(
+        "Apache Spark = fast general-purpose cluster compute with APIs in Java, Scala, "
+        "Python, R. Higher-level tools: Spark SQL, MLlib, GraphX, Streaming.",
+        styles["body"]))
+    s.append(Paragraph("Cluster mode", styles["h2"]))
+    s.extend(bullets([
+        "<b>Driver</b>: runs main(), creates <b>SparkContext</b> (or SparkSession).",
+        "Connects to a <b>cluster manager</b> (standalone / Mesos / YARN) for resources.",
+        "Acquires <b>executors</b> on worker nodes (run tasks + store data).",
+        "Ships app code to executors; SparkContext sends tasks to run.",
+    ], styles))
+
+    s.append(Paragraph("2. RDD -- Resilient Distributed Dataset", styles["h1"]))
+    s.extend(bullets([
+        "<b>Resilient:</b> fault-tolerant + <b>immutable</b>.",
+        "<b>Distributed:</b> split into partitions across nodes.",
+        "<b>Dataset:</b> collection of records (any serializable objects).",
+        "Create via <b>parallelize</b> a local collection, or load HDFS with textFile.",
+    ], styles))
+    s.append(code_block(
+        """val data = Array(1, 2, 3, 4, 5)
+val distData = sc.parallelize(data)
+val lines = sc.textFile("README.md")   // HadoopRDD""",
+        styles))
+
+    s.append(Paragraph("3. Transformations vs actions", styles["h1"]))
+    s.append(simple_table([
+        ["Kind", "What it does", "When computed"],
+        ["Transformation", "Creates a new RDD from an existing one",
+         "Lazy -- records lineage only"],
+        ["Action", "Computes a result -> driver or storage",
+         "Triggers the whole lineage"],
+    ], col_widths=[1.3 * inch, 2.6 * inch, 2.7 * inch]))
+    s.append(Spacer(1, 6))
+    s.extend(bullets([
+        "Default: transformed RDDs recomputed when an action runs (unless persisted).",
+        "Laziness enables optimization and recovery of lost partitions via lineage.",
+        "You can chain transformations; you cannot chain Spark actions "
+        "(collect() returns Array -- then Scala foreach).",
+    ], styles))
+    s.append(callout(
+        "reduceByKey is a <b>transformation</b> (returns an RDD). collect / reduce / "
+        "saveAsTextFile / count are <b>actions</b>.",
+        styles, "exam"))
+
+    s.append(Paragraph("4. WordCount + common APIs", styles["h1"]))
+    s.append(code_block(
+        """val textFile = sc.textFile("hdfs://...")
+val counts = textFile.flatMap(line => line.split(" "))
+                     .map(word => (word, 1))
+                     .reduceByKey(_ + _)
+counts.saveAsTextFile("hdfs://...")
+// reduceByKey = transformation; saveAsTextFile = action""",
+        styles))
+    s.append(Paragraph(
+        "<b>Transformations:</b> map, mapValues, filter, flatMap, sample, union, distinct, "
+        "groupByKey, reduceByKey, sortByKey, join, cogroup, cartesian.<br/>"
+        "<b>Actions:</b> reduce, collect, count, first, take, takeSample, saveAsTextFile, "
+        "countByKey, countByValue, foreach (Spark).",
+        styles["body"]))
+
+    s.append(Paragraph("5. map / flatMap / mapValues / averages", styles["h1"]))
+    s.append(code_block(
+        """map:     1->1     input.map(x => x*x)
+flatMap: 1->many  must return a Seq; flattens into one RDD
+         numbers.flatMap(x => List(x*x, x*x*x))  // OK
+         numbers.flatMap(x => x*x)               // ERROR
+
+mapValues: on (K,V) pairs -- transform V only, keep K
+val mapped = rdd1.mapValues(mark => (mark, 1))
+val reduced = mapped.reduceByKey((x,y) => (x._1+y._1, x._2+y._2))
+// then map/mapValues to total/count -> averages
+
+Set ops: union, intersection, subtract, distinct (costly), cartesian""",
+        styles))
+    s.append(Paragraph("reduce action example", styles["h2"]))
+    s.append(code_block(
+        """val sum = numbers.reduce((x, y) => x + y)
+// more evens or odds?
+sc.parallelize(List(7,8,9,10,12))
+  .map(x => if (x%2==0) 1 else -1).reduce(_+_)""",
+        styles))
+
+    s.append(Paragraph("6. Persistence", styles["h1"]))
+    s.append(Paragraph(
+        "cache()/persist() keeps partitions in memory (or disk) across actions -- often "
+        "10x+ faster. Fault-tolerant: lost partitions recomputed from lineage.",
+        styles["body"]))
+    s.append(simple_table([
+        ["Level", "Behavior"],
+        ["MEMORY_ONLY", "Deserialized JVM objects (default); uncached parts recompute"],
+        ["MEMORY_AND_DISK", "Spill extras to disk"],
+        ["MEMORY_ONLY_SER", "Serialized -- denser, more CPU"],
+        ["MEMORY_AND_DISK_SER", "Serialized + spill"],
+        ["DISK_ONLY", "Disk only"],
+        ["*_2", "Replicate each partition on 2 nodes"],
+    ], col_widths=[2.0 * inch, 4.6 * inch]))
+
+    s.append(Paragraph("7. Closures and passing functions", styles["h1"]))
+    s.append(Paragraph(
+        "A closure uses variables from the enclosing scope (free variables). Spark ships "
+        "closures to executors -- be careful with mutable outer state. Pass inline functions, "
+        "method references, or static functions into map/reduceByKey/etc.",
+        styles["body"]))
+
+    s.append(Paragraph("8. SparkSQL -- DataFrame / Dataset", styles["h1"]))
+    s.extend(bullets([
+        "Trend: use Datasets/DataFrames more, raw RDDs less (better performance).",
+        "Spark 2+: <b>SparkSession</b> (not only SparkContext). Stop the session when done.",
+        "DataFrame = Dataset of Rows: schema, SQL queries, JSON/Hive/JDBC.",
+        "RDD to Dataset via .toDS() (with implicits).",
+    ], styles))
+    s.append(code_block(
+        """val spark = SparkSession.builder.appName("PopularItems")
+    .master("local[*]").getOrCreate()
+val lines = spark.sparkContext.textFile("../file.txt").map(x => x.split("\\t"))
+import spark.implicits._
+val myDS = lines.toDS()
+val topIDs = myDS.groupBy("myID").count().orderBy(desc("count")).cache()
+topIDs.show()
+val top10 = topIDs.take(10)
+spark.stop()""",
+        styles))
+
+    s.append(Paragraph("9. Self-check quiz", styles["h1"]))
+    qs = [
+        ("Q1. Is RDD mutable?", "No -- immutable; transforms create new RDDs."),
+        ("Q2. Is reduceByKey an action?", "No -- transformation."),
+        ("Q3. Why lazy transforms?", "Optimize plans + recompute lost partitions from lineage."),
+        ("Q4. map vs flatMap?", "map 1->1; flatMap 1->0..n then flatten."),
+        ("Q5. Driver vs executor?", "Driver runs main/SparkContext; executors run tasks and hold data."),
+        ("Q6. Default persist level?", "MEMORY_ONLY."),
+    ]
+    for q, a in qs:
+        s.append(Paragraph(q, styles["h3"]))
+        s.append(Paragraph(f"<b>Answer:</b> {a}", styles["body"]))
+
+    s.append(Paragraph("Cram sheet -- Lesson 8", styles["h1"]))
+    s.extend(bullets([
+        "Driver + SparkContext/Session -> cluster manager -> executors/tasks.",
+        "RDD = resilient, distributed, immutable dataset; parallelize or textFile.",
+        "Transforms lazy; actions trigger; reduceByKey = transform.",
+        "WordCount: flatMap -> map(_,1) -> reduceByKey(_+_) -> save.",
+        "flatMap returns Seq; mapValues keeps keys; persist for reuse.",
+        "SparkSQL: SparkSession, DataFrame/Dataset, SQL + better perf than raw RDD.",
+    ], styles))
+    return s
+
+
 # ---------------------------------------------------------------------------
 # MASTER CHEAT SHEET
 # ---------------------------------------------------------------------------
@@ -1749,7 +2395,7 @@ def master(styles):
     s.append(Paragraph("Ultimate Exam Cram — All Lessons", styles["h1"]))
     s.append(
         Paragraph(
-            "Read Lessons 1–4 study guides first. Use this sheet for last-minute recall.",
+            "Read Lessons 1–8 study guides first. Use this sheet for last-minute recall.",
             styles["body"],
         )
     )
@@ -1810,6 +2456,51 @@ def master(styles):
         )
     )
 
+    s.append(Paragraph("Lesson 5 — Order inversion & secondary sort", styles["h2"]))
+    s.extend(
+        bullets(
+            [
+                "Relative: stripes divide by sum; pairs Emit (u,*) + (u,v); * first; partition on u.",
+                "Order inversion = aggregate before parts in one job.",
+                "Value-to-key conversion sorts values in Hadoop; negate for descending.",
+            ],
+            styles,
+        )
+    )
+
+    s.append(Paragraph("Lesson 6 — Inverted index & PageRank", styles["h2"]))
+    s.extend(
+        bullets(
+            [
+                "Postings (docId,tf); MR Emit((t,n),tf); d-gaps; varInt / Simple-9 / Elias-γ.",
+                "PageRank init 1/n; iterate with previous ranks only.",
+            ],
+            styles,
+        )
+    )
+
+    s.append(Paragraph("Lesson 7 — Bayes", styles["h2"]))
+    s.extend(
+        bullets(
+            [
+                "argmax pc Pc(x); Bayes; total prob; E/Var; indep/cov/corr.",
+                "corr = cov/(sx sy) in [-1,1]; scale-free strength.",
+            ],
+            styles,
+        )
+    )
+
+    s.append(Paragraph("Lesson 8 — Spark", styles["h2"]))
+    s.extend(
+        bullets(
+            [
+                "Driver/executors; RDD immutable; lazy transforms vs actions.",
+                "reduceByKey = transform; flatMap flattens; persist; SparkSession/DF/DS.",
+            ],
+            styles,
+        )
+    )
+
     s.append(Paragraph("Formulas to memorize", styles["h2"]))
     s.append(code_block(
         """Cluster failures/day ≈ N_servers / MTBF_days
@@ -1820,7 +2511,11 @@ getPartition(k) = abs(k.hashCode()) % numReducers
 getPartition((u,v)) = abs(u.hashCode()) % numReducers   # pairs / relative freq
 
 mean = total_sum / total_count
-     ≠ mean(local_means)""",
+     ≠ mean(local_means)
+
+f(u,v) = count(u,v) / sum_v' count(u,v')
+P(A|B)=P(A)P(B|A)/P(B);  P(B)=P(A)P(B|A)+P(A')P(B|A')
+Var=E(X^2)-μ^2;  Elias-γ(10)=1110010""",
         styles,
     ))
 
@@ -1831,7 +2526,10 @@ WordCount in-mapper: H[t]++ in map; Emit in close
 Average basic:       Emit(u,t) → sum/count
 Average in-mapper:   H[u]=(sum,cnt); Emit pairs; reduce sums both
 Pairs co-occur:      Emit((u,v),1) → sum
-Stripes co-occur:    Emit(u,H) → elementwise add H""",
+Stripes co-occur:    Emit(u,H) → elementwise add H
+Pairs + order inv:   Emit((u,v),1) & ((u,*),1) → sum then s/sum
+InvIndex:            Emit((t,docId),tf) → postings list
+Spark WC:            flatMap.split.map(_,1).reduceByKey(_+_).save""",
         styles,
     ))
     return s
@@ -2165,9 +2863,33 @@ def main():
         lesson4_quiz_only,
     )
     build_pdf(
+        "Lesson_5_Ultimate_Study_Guide.pdf",
+        "Lesson 5 — Ultimate Study Guide",
+        "Order Inversion & Secondary Sorting (Week 9)",
+        lesson5,
+    )
+    build_pdf(
+        "Lesson_6_Ultimate_Study_Guide.pdf",
+        "Lesson 6 — Ultimate Study Guide",
+        "Inverted Indexing, Compression & PageRank (Weeks 10–11)",
+        lesson6,
+    )
+    build_pdf(
+        "Lesson_7_Ultimate_Study_Guide.pdf",
+        "Lesson 7 — Ultimate Study Guide",
+        "Bayes Classifier & Probability Foundations (Weeks 12–13)",
+        lesson7,
+    )
+    build_pdf(
+        "Lesson_8_Ultimate_Study_Guide.pdf",
+        "Lesson 8 — Ultimate Study Guide",
+        "Spark, RDDs & SparkSQL (Week 14)",
+        lesson8,
+    )
+    build_pdf(
         "CS522_Master_Exam_Cram.pdf",
         "CS522 Master Exam Cram",
-        "All lessons on two pages — last-minute recall",
+        "Lessons 1–8 — last-minute recall",
         master,
     )
 
