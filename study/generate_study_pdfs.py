@@ -1572,7 +1572,8 @@ class Reducer
                 "Stripes: Emit(u, map) → element-wise merge maps.",
                 "Stripes = less shuffle, fatter values; Pairs = simpler, finer-grained.",
                 "Relative frequency needs all data for u at one reducer.",
-                "Matrix is square (n×n), not a general rectangle; cell = count, not probability.",
+                "Matrix is square (n×n). High m_ij ⇒ after i, j may happen with higher chance "
+                "(quiz True). Absolute count still; relative frequency is Lesson 5.",
             ],
             styles,
         )
@@ -1606,7 +1607,8 @@ def lesson4_quiz_content(styles):
             ],
             "C",
             "The course uses the co-occurrence matrix to unearth hidden patterns in historical "
-            "data, without relying on probability theories.",
+            "data. High cell values are used as a signal that the column event may follow "
+            "the row event with higher possibility / chance (BD Quiz 4 grades those True).",
         ),
         (
             "Q2. In the context of co-occurrence matrices, what does a ‘window’ represent?",
@@ -1643,9 +1645,11 @@ def lesson4_quiz_content(styles):
         (
             "Q5. A cell with a high value in a co-occurrence matrix means that after the row "
             "happens the column may happen with a higher possibility.",
-            "False",
-            "m_ij is an absolute count of co-occurrence, not a probability. High count ≠ "
-            "conditional probability (that needs relative frequency).",
+            "True",
+            "m_ij counts how often column event j appears in windows of row event i. A high "
+            "value means j followed i often in the data, so after i, j may happen with higher "
+            "possibility. (Course quiz interpretation — this is the point of the matrix for "
+            "pattern finding / suggestions.)",
         ),
         (
             "Q6. Typically, in the Stripes approach the mapper emits a Key that is composed "
@@ -1661,9 +1665,10 @@ def lesson4_quiz_content(styles):
         (
             "Q8. From the co-occurrence matrix for buying things, we can find out if there is "
             "a high chance that an item is purchased after another item.",
-            "False",
-            "The matrix gives counts / patterns, not “chance.” The course frames this as "
-            "pattern finding without depending on probability.",
+            "True",
+            "For purchase sequences, a high m_ij means item j often appears in the window "
+            "after item i, so the matrix tells you if there is a high chance j is bought after "
+            "i. That is a main use case of co-occurrence (recommendations / next-item patterns).",
         ),
         (
             "Q9. A valid Window definition is: event “b” appears after event “a” and before "
@@ -1721,7 +1726,7 @@ def lesson4_quiz_content(styles):
     s.append(Paragraph("Quick answer key", styles["h2"]))
     s.append(
         Paragraph(
-            "1C · 2B · 3F · 4T · 5F · 6T · 7F · 8F · 9T · 10T · "
+            "1C · 2B · 3F · 4T · 5T · 6T · 7F · 8T · 9T · 10T · "
             "11 Pairs=cell / Stripes=row · 12 No custom partitioner for absolute freq",
             styles["callout"],
         )
@@ -2720,7 +2725,8 @@ def mock_exam(styles):
             "is theoretically impossible for a single mapper to produce: (Hello,1) (Hello,2) "
             "(Hi,3).",
             "True",
-            "One key, one emit — Hello can appear at most once from that mapper (emit in close).",
+            "In-mapper combining aggregates locally before emit (one key, one emit). Hello "
+            "would be combined into a single pair such as (Hello,3), not two Hello lines.",
         ),
         (
             "T11. Local aggregation helps achieve some combining between two DataNodes.",
